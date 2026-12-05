@@ -1,6 +1,12 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
-
+from aiogram import F
+from aiogram.types import (
+    KeyboardButton,
+    KeyboardButtonRequestChat,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+)
 from aiogram import F, Router
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
@@ -640,6 +646,7 @@ async def send_preview(
 @router.message(
     F.text == "➕ Konkurs yaratish"
 )
+
 async def start_contest_creation(
     message: Message,
     state: FSMContext,
@@ -650,92 +657,79 @@ async def start_contest_creation(
         ContestCreateStates.waiting_for_channel
     )
 
-    await message.answer(
-        "➕ Konkurs yaratishni boshlaymiz.\n\n"
-        "1️⃣ Konkurs qaysi kanalga joylashtiriladi?\n\n"
-        "Quyidagilardan birini yuboring:\n\n"
-        "@kanal_username\n"
-        "https://t.me/kanal_username\n"
-        "-1001234567890"
+    keyboard = ReplyKeyboardMarkup(
+        keyboard=[
+            [
+                KeyboardButton(
+                    text="📢 Kanal tanlash",
+                    request_chat=KeyboardButtonRequestChat(
+                        request_id=4101,
+                        chat_is_channel=True,
+                        chat_is_created=True,
+                    ),
+                )
+            ],
+            [
+                KeyboardButton(
+                    text="👥 Guruh tanlash",
+                    request_chat=KeyboardButtonRequestChat(
+                        request_id=4102,
+                        chat_is_channel=False,
+                        chat_is_created=True,
+                    ),
+                )
+            ],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=True,
     )
 
+    await message.answer(
+        "➕ Konkurs yaratishni boshlaymiz.\n\n"
+        "1️⃣ Konkurs joylashtiriladigan kanal yoki guruhni tanlang:",
+        reply_markup=keyboard,
+    )
 
 @router.message(
-    ContestCreateStates.waiting_for_channel
+    ContestCreateStates.waiting_for_channel,
+    F.chat_shared,
 )
 async def receive_channel(
     message: Message,
     state: FSMContext,
 ) -> None:
-    if not message.text:
+    shared_chat = message.chat_shared
+
+    try:
+        chat = await message.bot.get_chat(
+            shared_chat.chat_id
+        )
+    except Exception:
         await message.answer(
-            "❌ Kanal username yoki ID yuboring."
+            "❌ Chatni aniqlab bo‘lmadi. Qaytadan tanlang."
         )
         return
 
-    channel_input = (
-        message.text.strip()
-    )
-
-    if channel_input.startswith("@"):
-        chat_identifier = channel_input
-
-    elif channel_input.startswith(
-        "https://t.me/"
-    ):
-        username = (
-            channel_input
-            .removeprefix(
-                "https://t.me/"
-            )
-            .strip("/")
-            .split("?")[0]
-        )
-
-        if not username:
-            await message.answer(
-                "❌ Telegram kanal havolasi noto‘g‘ri."
-            )
-            return
-
-        chat_identifier = (
-            f"@{username}"
-        )
-
-    elif channel_input.startswith("-100"):
-        try:
-            chat_identifier = int(
-                channel_input
-            )
-        except ValueError:
-            await message.answer(
-                "❌ Kanal ID noto‘g‘ri."
-            )
-            return
-
-    else:
+    if chat.type not in ("channel", "group", "supergroup"):
         await message.answer(
-            "❌ Kanalni quyidagilardan birida yuboring:\n\n"
-            "@kanal_username\n"
-            "https://t.me/kanal_username\n"
-            "-1001234567890"
+            "❌ Faqat kanal yoki guruh tanlashingiz mumkin."
         )
         return
 
     try:
-        chat = await message.bot.get_chat(
-            chat_identifier
+        owner = await message.bot.get_chat_member(
+            chat_id=chat.id,
+            user_id=message.from_user.id,
         )
-
     except Exception:
         await message.answer(
-            "❌ Kanal topilmadi yoki bot kanalni ko‘ra olmayapti."
+            "❌ Chat egasini tekshirib bo‘lmadi."
         )
         return
 
-    if chat.type != "channel":
+    if owner.status != "creator":
         await message.answer(
-            "❌ Bu Telegram kanali emas."
+            "❌ Faqat o‘zingiz yaratgan kanal yoki guruhni tanlang."
         )
         return
 
@@ -744,28 +738,28 @@ async def receive_channel(
             chat_id=chat.id,
             user_id=message.bot.id,
         )
-
     except Exception:
         await message.answer(
-            "❌ Botning kanal huquqlarini tekshirib bo‘lmadi."
+            "❌ Bot ushbu chatda admin emas yoki uni ko‘ra olmayapti."
         )
         return
 
     if bot_member.status != "administrator":
         await message.answer(
-            "❌ Bot ushbu kanalda administrator emas."
+            "❌ Bot ushbu chatda administrator bo‘lishi kerak."
         )
         return
 
-    if not getattr(
-        bot_member,
-        "can_post_messages",
-        False,
-    ):
-        await message.answer(
-            "❌ Botda post yuborish huquqi yo‘q."
-        )
-        return
+    if chat.type == "channel":
+        if not getattr(
+            bot_member,
+            "can_post_messages",
+            False,
+        ):
+            await message.answer(
+                "❌ Botda kanalga post yuborish huquqi yo‘q."
+            )
+            return
 
     await state.update_data(
         channel_id=chat.id,
@@ -782,15 +776,15 @@ async def receive_channel(
     )
 
     await message.answer(
-        "✅ Kanal tekshirildi!\n\n"
+        "✅ Chat muvaffaqiyatli tekshirildi!\n\n"
         f"📢 {chat.title}\n\n"
         "2️⃣ Endi konkurs postini yuboring.\n\n"
         "📝 Matn\n"
         "🖼 Foto + matn\n"
         "🎬 Video + matn\n"
-        "📎 Telegram media"
+        "📎 Telegram media",
+        reply_markup=ReplyKeyboardRemove(),
     )
-
 
 @router.message(
     ContestCreateStates.waiting_for_post
